@@ -2,17 +2,20 @@
 """LLM Law Library MCP Server — open legal research for AI.
 
 Comprehensive search over US law:
-  - 10.7M court opinions (1685-present, all 50 states + federal)
-  - 1.9M statutory sections (all 50 states + DC + federal)
-  - 876K definition pointers across 52 jurisdictions
-  - Shepardizer v2 (3.7M citation treatments)
+  - 10.9M court opinions (all 50 states + federal)
+  - 2.34M statutory sections (all 50 states + DC + federal)
+  - 882K definition pointers across 52 statutory jurisdictions
+  - automated treatment signals (research leads, not a good-law verdict)
 
 Tools:
   caselaw_search       — search court opinions (vector/bm25/hybrid)
   caselaw_case         — load full opinion text
-  caselaw_shepardize   — check if a case is still good law
+  caselaw_shepardize   — inspect automated later-treatment signals
   statute_search       — search statutory codes by text or citation
   statute_section      — load full statute section text
+  court_rule_search    — search rules of court (FRCP, state rules, local rules)
+  court_rule_section   — load full court rule + subsections + cross-refs
+  court_rule_browse    — navigate rule-set hierarchy (rules + subsections)
   term_search          — look up statutory definitions of a legal term
   jurisdiction_terms   — list defined terms for a jurisdiction
   law_library_help     — documentation and usage guide
@@ -23,18 +26,39 @@ import json
 import sys
 import urllib.request
 
-MAC_URL = "http://192.168.86.145:8031"
+API_URL = "https://implausible.enterprises/api/caselaw"
+
+PUBLIC_PATHS = {
+    "/search": "/search",
+    "/case": "/case",
+    "/context": "/context",
+    "/statute_search": "/statute/search",
+    "/statute_section": "/statute/section",
+    "/court_rule_search": "/court_rule/search",
+    "/court_rule_section": "/court_rule/section",
+    "/court_rule_browse": "/court_rule/browse",
+    "/term_search": "/term/search",
+    "/jurisdiction_definitions": "/term/jurisdiction",
+    "/stats": "/stats",
+}
 
 
 def query_mac(endpoint: str, data: dict = None, timeout: int = 30) -> dict:
-    url = MAC_URL + endpoint
+    path = PUBLIC_PATHS.get(endpoint)
+    if not path:
+        return {"error": f"No public route for {endpoint}"}
+    url = API_URL + path
     try:
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": "LLMLawLibrary-MCP/4.0 (+https://implausible.enterprises/projects/law-library/)",
+        }
         if data:
             req = urllib.request.Request(
                 url, data=json.dumps(data).encode(),
-                headers={"Content-Type": "application/json"})
+                headers=headers)
         else:
-            req = urllib.request.Request(url)
+            req = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read())
     except Exception as e:
@@ -45,14 +69,14 @@ TOOLS = [
     {
         "name": "caselaw_search",
         "description": (
-            "Search the complete US case law corpus: 10.7M opinions, 77M passages, "
-            "1685 to present, all 50 states + federal courts. Three retrieval modes: "
+            "Search the US case law corpus: 10.9M opinions, 76.9M passages, "
+            "all 50 states + federal courts. Three retrieval modes: "
             "'hybrid' (default, best for most queries — fuses lexical BM25 + semantic vector), "
             "'bm25' (deterministic lexical — best for exact citations like '410 U.S. 113', "
             "party names, or specific legal phrases), "
             "'vector' (semantic similarity — best for conceptual queries). "
             "Returns ranked results with case name, date, court, citation count, "
-            "and Shepardizer signals showing whether each case is still good law."
+            "and automated later-treatment signals that require independent review."
         ),
         "inputSchema": {
             "type": "object",
@@ -110,11 +134,10 @@ TOOLS = [
     {
         "name": "caselaw_shepardize",
         "description": (
-            "Shepardize a court opinion: check whether it is still good law. "
-            "Shows how subsequent courts treated this case — affirmed, distinguished, "
-            "overruled, reversed, etc. — with counts. Built from the open CourtListener "
-            "citation graph with 3.7M classified treatments. Includes both total and "
-            "LLM-verified counts for negative treatments."
+            "Inspect automated signals for how later courts discussed an opinion — "
+            "affirmed, distinguished, overruled, reversed, etc. Built from the open "
+            "CourtListener citation graph and opinion text. These signals can be noisy "
+            "or misattributed and are not a good-law verdict; inspect the later opinions."
         ),
         "inputSchema": {
             "type": "object",
@@ -130,7 +153,7 @@ TOOLS = [
     {
         "name": "statute_search",
         "description": (
-            "Search US statutory codes — 1.9M sections across all 50 states, DC, and federal. "
+            "Search US statutory codes — 2.34M sections across all 50 states, DC, and federal. "
             "BM25 deterministic lexical search. Finds statutes by citation (e.g. '42 U.S.C. § 1983'), "
             "topic (e.g. 'qualified immunity'), or catch line text. "
             "Filter by jurisdiction to search within a single state. "
@@ -196,7 +219,7 @@ TOOLS = [
             "has NO statutory definition (indicating reliance on common law meaning, a cross-reference "
             "gap, or a missing definition). This is critical for legal research — the dangerous case "
             "is a definition you don't know exists. "
-            "Covers 876K definition pointers across 52 jurisdictions, 210K unique terms."
+            "Covers roughly 882K definition pointers and 215K unique terms."
         ),
         "inputSchema": {
             "type": "object",
@@ -247,6 +270,73 @@ TOOLS = [
         },
     },
     {
+        "name": "court_rule_search",
+        "description": (
+            "Search rules of court — FRCP, FRE, FRAP, FRBP, FRCrP plus state rules of "
+            "civil/criminal/appellate procedure plus federal-district local rules. "
+            "BM25 search with field-boosted relevance (citation^10, variants^8, "
+            "catch_line^5, body). Filter by rule_set (e.g. 'us-frcp', 'tx-rcp'), "
+            "jurisdiction ('federal'/'state'/'district'), subdivision (state code), "
+            "district (federal-district code), or category (civil_procedure, evidence, etc.). "
+            "Returns ranked snippets with citation, catch line, subsection structure marker, "
+            "and BM25 score. Use when you don't already know the rule number."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search text (topic, phrase, or citation)"},
+                "rule_set": {"type": "string", "description": "Restrict to a rule set by code_id (e.g. 'us-frcp', 'tx-rcp', 'us-cand-loc-civil')"},
+                "jurisdiction": {"type": "string", "description": "'federal', 'state', 'district', 'territory', or 'tribal'"},
+                "subdivision": {"type": "string", "description": "State code (e.g. 'TX', 'CA') — for state-level filters"},
+                "district": {"type": "string", "description": "Federal-district code (e.g. 'cand', 'nysd') — for district local rules"},
+                "category": {"type": "string", "description": "Rule-set category: civil_procedure, criminal_procedure, evidence, appellate, bankruptcy, local_civil, etc."},
+                "top_k": {"type": "integer", "description": "Max results (default 10, max 25)", "default": 10},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "court_rule_section",
+        "description": (
+            "Load the full text of a single court rule plus its parsed subsection tree, "
+            "citation variants, cross-references (other rules / statutes / cases), and "
+            "metadata (effective date, last amended, status). Three lookup modes: by "
+            "official_citation (e.g. 'Fed. R. Civ. P. 26'), by court_rule_version_id "
+            "(integer PK), or by (rule_set + rule_number) like ('us-frcp', '26'). "
+            "Use after court_rule_search returns a hit, or when the agent already knows "
+            "the rule it wants."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "citation": {"type": "string", "description": "Exact official_citation like 'Fed. R. Civ. P. 26' or 'Tex. R. Civ. P. 91a'"},
+                "court_rule_version_id": {"type": "integer", "description": "Internal PK from court_rule_search result"},
+                "rule_set": {"type": "string", "description": "Paired with rule_number — rule_set code_id"},
+                "rule_number": {"type": "string", "description": "Paired with rule_set — e.g. '26', '91a', '2.116', '3:1'"},
+            },
+        },
+    },
+    {
+        "name": "court_rule_browse",
+        "description": (
+            "Navigate a rule-set hierarchy. Without `parent`, lists all top-level rules "
+            "of the given rule_set. With `parent='rule:N'`, lists subsections of rule N. "
+            "With `parent='rule:N(a)'`, drills into sub-subsections. Each child returns "
+            "a `child_token` you can pass back as the next `parent`. Useful for "
+            "deadline_calc / discovery_gen agents that need to walk a procedural rule's "
+            "subsections without loading the entire rule_text."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "rule_set": {"type": "string", "description": "Rule-set code_id (e.g. 'us-frcp')"},
+                "parent": {"type": "string", "description": "Token from a previous browse: 'rule:26', 'rule:26(a)', 'rule:26(a)(1)'. Omit for top-level."},
+                "top_k": {"type": "integer", "description": "Max children (default 200, max 500)", "default": 200},
+            },
+            "required": ["rule_set"],
+        },
+    },
+    {
         "name": "law_library_help",
         "description": (
             "Show documentation for the LLM Law Library — what data is available, "
@@ -275,7 +365,7 @@ def handle_jsonrpc(request: dict) -> dict | None:
         return {"jsonrpc": "2.0", "id": req_id, "result": {
             "protocolVersion": "2024-11-05",
             "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": {"name": "llm-law-library", "version": "3.0.0"},
+            "serverInfo": {"name": "llm-law-library", "version": "4.0.0"},
         }}
 
     if method == "notifications/initialized":
@@ -293,6 +383,9 @@ def handle_jsonrpc(request: dict) -> dict | None:
             "caselaw_shepardize": handle_shepardize,
             "statute_search": handle_statute_search,
             "statute_section": handle_statute_section,
+            "court_rule_search": handle_court_rule_search,
+            "court_rule_section": handle_court_rule_section,
+            "court_rule_browse": handle_court_rule_browse,
             "term_search": handle_term_search,
             "jurisdiction_terms": handle_jurisdiction_terms,
             "law_library_help": handle_help,
@@ -504,6 +597,152 @@ def handle_statute_section(args: dict) -> dict:
     return _ok("\n".join(lines))
 
 
+def handle_court_rule_search(args: dict) -> dict:
+    query = args.get("query", "").strip()
+    if not query:
+        return _err("query is required")
+
+    req = {
+        "query": query,
+        "top_k": min(args.get("top_k", 10), 25),
+    }
+    for k in ("rule_set", "jurisdiction", "subdivision", "district", "category"):
+        if args.get(k):
+            req[k] = args[k]
+
+    data = query_mac("/court_rule_search", req)
+    if "error" in data and "results" not in data:
+        return _err(data["error"])
+
+    lines = [f"Results: {data.get('count', 0)}\n"]
+    for i, r in enumerate(data.get("results", []), 1):
+        rs = r.get("rule_set", {})
+        jur = r.get("jurisdiction", {})
+        scope = jur.get("type", "")
+        if jur.get("subdivision_code"):
+            scope += f":{jur['subdivision_code']}"
+        if jur.get("district_code"):
+            scope += f":{jur['district_code']}"
+        header = (f"{i}. [{scope}] {r.get('official_citation', '')} "
+                  f"(score={r.get('score', 0)})")
+        if rs.get("short_name"):
+            header += f"  [{rs['short_name']}]"
+        if r.get("catch_line"):
+            header += f"\n   {r['catch_line']}"
+        header += f"\n   Rule set: {rs.get('name','')} | Status: {r.get('status','')}"
+        lines.append(header)
+        if r.get("snippet"):
+            lines.append(f"   {r['snippet'][:400]}")
+        lines.append("")
+    return _ok("\n".join(lines) if lines else "No results.")
+
+
+def handle_court_rule_section(args: dict) -> dict:
+    req = {}
+    if args.get("citation"):
+        req["citation"] = args["citation"]
+    elif args.get("court_rule_version_id"):
+        req["court_rule_version_id"] = args["court_rule_version_id"]
+    elif args.get("rule_set") and args.get("rule_number"):
+        req["rule_set"] = args["rule_set"]
+        req["rule_number"] = args["rule_number"]
+    else:
+        return _err("Provide citation, court_rule_version_id, or (rule_set + rule_number)")
+
+    data = query_mac("/court_rule_section", req, timeout=15)
+    if "error" in data and "rule_text" not in data:
+        return _err(data["error"])
+
+    rs = data.get("rule_set", {})
+    lines = [
+        f"Citation: {data.get('official_citation', 'Unknown')}",
+        f"Rule set: {rs.get('name','')}  ({rs.get('code_id','')})",
+        f"Jurisdiction: {rs.get('jurisdiction_type','')}",
+        f"Catch line: {data.get('catch_line','')}",
+        f"Status: {data.get('status_state','')}",
+    ]
+    if data.get("effective_date"):
+        lines.append(f"Effective: {data['effective_date']}")
+    if data.get("last_amended"):
+        lines.append(f"Last amended: {data['last_amended']}")
+    if data.get("citation_variants"):
+        lines.append(f"Citation variants: {', '.join(data['citation_variants'][:6])}")
+
+    if data.get("subsections"):
+        n = len(data['subsections'])
+        lines.append(f"\n--- SUBSECTION TREE ({n} top-level) ---")
+        def fmt(node, indent=0):
+            label = node.get('label', '')
+            text = (node.get('text') or '').replace('\n', ' ')[:120]
+            lines.append(' ' * indent + f"{label} {text}")
+            for c in node.get('children') or []:
+                fmt(c, indent + 2)
+        for s in data['subsections']:
+            fmt(s)
+
+    if data.get("cross_references_out"):
+        n = len(data['cross_references_out'])
+        lines.append(f"\n--- CROSS-REFERENCES ({n}) ---")
+        from collections import Counter
+        by_class = Counter(x.get('class', 'unknown') for x in data['cross_references_out'])
+        lines.append(f"By class: {dict(by_class)}")
+        for x in data['cross_references_out'][:15]:
+            lines.append(f"  [{x.get('class','')}]  {x.get('raw_text','')}")
+        if n > 15:
+            lines.append(f"  ... and {n-15} more")
+
+    if data.get("rule_text"):
+        lines.append(f"\n{'='*60}\nFULL RULE TEXT ({data.get('text_length', 0)} chars)\n{'='*60}")
+        lines.append(data["rule_text"])
+
+    return _ok("\n".join(lines))
+
+
+def handle_court_rule_browse(args: dict) -> dict:
+    rule_set = args.get("rule_set", "").strip()
+    if not rule_set:
+        return _err("rule_set is required")
+
+    req = {"rule_set": rule_set, "top_k": min(args.get("top_k", 200), 500)}
+    if args.get("parent"):
+        req["parent"] = args["parent"]
+    data = query_mac("/court_rule_browse", req, timeout=15)
+    if "error" in data and "children" not in data:
+        return _err(data["error"])
+
+    rs = data.get("rule_set", {})
+    parent = data.get("parent")
+    lines = [
+        f"Rule set: {rs.get('name','')}  ({rs.get('code_id','')})",
+        f"Total rules in set: {rs.get('rules_total', '?')}",
+    ]
+    if parent:
+        if parent.get('kind') == 'rule':
+            lines.append(f"Browsing under: Rule {parent.get('rule_number','')} — {parent.get('catch_line','')}")
+        elif parent.get('kind') == 'subsection':
+            lines.append(f"Browsing under: Rule {parent.get('rule_number','')} {parent.get('subpath','')}")
+    else:
+        lines.append("Browsing: top level")
+
+    children = data.get('children', [])
+    lines.append(f"\nChildren ({len(children)}, kind={data.get('child_kind','')}):")
+    for c in children:
+        if c.get('kind') == 'rule':
+            line = f"  Rule {c['rule_number']}"
+            if c.get('catch_line'):
+                line += f" — {c['catch_line']}"
+            line += f"  [token: {c.get('child_token','')}]"
+            if c.get('subsection_count'):
+                line += f"  ({c['subsection_count']} subs)"
+            lines.append(line)
+        elif c.get('kind') == 'subsection':
+            line = f"  {c.get('label','')}  {c.get('text_preview','')[:80]}"
+            if c.get('child_token'):
+                line += f"  [token: {c['child_token']}]"
+            lines.append(line)
+    return _ok("\n".join(lines))
+
+
 def handle_term_search(args: dict) -> dict:
     term = args.get("term", "").strip()
     if not term:
@@ -592,20 +831,21 @@ def handle_help(args: dict) -> dict:
     return _ok("""LLM LAW LIBRARY — Open Legal Research Infrastructure
 =====================================================
 
-FREE, OPEN, COURT-ADMISSIBLE legal research for any LLM.
-No Westlaw subscription needed. No hallucinated citations.
+FREE, OPEN, PRIMARY-SOURCE-GROUNDED legal research for any LLM.
+The library retrieves real corpus records; it does not guarantee relevance,
+accurate characterization, currency, or good-law status.
 
 DATA COVERAGE
 -------------
-CASELAW: 10.7M court opinions, 77M embedded passages, 1685-present.
+CASELAW: 10.9M court opinions, 76.9M embedded passages.
   All 50 states + federal courts. Source: CourtListener (Free Law Project), CC0.
-  Shepardizer v2: 3.7M citation treatments (how later courts treated each case).
+  Automated treatment signals: research leads, not good-law verdicts.
 
-STATUTES: 1.9M statutory sections across 52 jurisdictions.
+STATUTES: 2.34M statutory sections across 52 jurisdictions.
   All 50 US states + District of Columbia + federal (US Code).
   BM25 deterministic search — same query always returns same results.
 
-DEFINITIONS: 876K definition pointers across 52 jurisdictions, 210K unique terms.
+DEFINITIONS: about 882K definition pointers and 215K unique terms.
   Where each legal term is statutorily defined, in which section, with what scope.
   Ranked by caselaw importance (how often courts cite each definition).
 
@@ -626,7 +866,7 @@ caselaw_search   — Search opinions. Modes: hybrid (default), bm25 (determinist
 
 caselaw_case     — Load full opinion text by opinion_id (from search results).
 
-caselaw_shepardize — Check if a case is still good law. Shows treatment counts.
+caselaw_shepardize — Inspect automated treatment counts; read later opinions before relying.
 
 statute_search   — Search statutes. Filter by jurisdiction (e.g. 'state:CA', 'federal').
                    BM25 deterministic search. Finds by citation, topic, or catch line.

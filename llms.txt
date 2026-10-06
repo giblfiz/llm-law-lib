@@ -1,0 +1,12 @@
+# Implausible Enterprises — LLM access
+
+## LLM Law Library
+
+Open US legal research over court opinions, statutes, statutory definitions, and court rules.
+
+- Chat-window / GET-only instructions: https://implausible.enterprises/projects/law-library/for-llms.txt
+- Readable research skills: https://implausible.enterprises/projects/law-library/skills/
+- Full documentation: https://implausible.enterprises/projects/law-library/docs.md
+- Human web interface: https://implausible.enterprises/projects/law-library/
+
+The library retrieves real corpus records but does not guarantee relevance, accurate characterization, currency, or good-law status. Do not place confidential facts or privileged text in GET query strings.

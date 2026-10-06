@@ -1,18 +1,20 @@
 # LLM Law Library
 
-Open legal research infrastructure for AI. Any LLM, anywhere, can do competent legal research without a Westlaw subscription and without hallucinating citations.
+Open legal research infrastructure for humans and AI. It retrieves real US court opinions, statutes, statutory-definition pointers, and court rules without a subscription. Retrieval does not replace legal judgment: a real citation can still be irrelevant, mischaracterized, stale, or attached to noncontrolling text.
 
-**Free. Open. Court-admissible.**
+**Free. Open. Primary-source grounded.**
+
+**Only have a chat window and web access?** Open [For Chat-Window LLMs](for-llms.txt). It contains complete GET URLs and usable research recipes; no tool installation or skill loader is required.
 
 ## What's In The Box
 
 | Component | Coverage | Details |
 |-----------|----------|---------|
-| **Caselaw** | 10.7M opinions, 77M passages | 1685-present, all 50 states + federal. Semantic vector + BM25 lexical + hybrid search. |
-| **Statutes** | 1.9M sections, 52 jurisdictions | All 50 states + DC + federal (US Code). BM25 deterministic search. |
-| **Definitions** | 876K pointers, 210K unique terms | Where each legal term is statutorily defined, across all jurisdictions. |
-| **Shepardizer v2** | 3.7M treatments | How later courts treated each case: affirmed, overruled, reversed, etc. |
-| **Red Flags** | 6,600+ signals | Terms used in statutes but not defined — the gaps a lawyer needs to know about. |
+| **Caselaw** | 10.9M opinions, 76.9M passages | All 50 states + federal. Semantic vector + BM25 lexical + hybrid search. |
+| **Statutes** | 2.34M sections, 52 jurisdictions | All 50 states + DC + federal (US Code). BM25 deterministic search. |
+| **Definitions** | 882K pointers, 215K unique terms | Where each legal term is statutorily defined, across jurisdictions. |
+| **Treatment signals** | 29.5M treatment rows | Automated leads about how later courts discussed earlier cases. Not a good-law verdict. |
+| **Red Flags** | 10.8K signals | Terms used in statutes but not defined — gaps requiring investigation. |
 
 ### Data Sources
 
@@ -25,39 +27,49 @@ Open legal research infrastructure for AI. Any LLM, anywhere, can do competent l
 
 ### MCP Server (Claude Code / Claude Desktop)
 
-The `llm-law-library` MCP server exposes 9 tools:
+The `llm-law-library` MCP server exposes 12 tools:
 
 | Tool | Description |
 |------|-------------|
 | `caselaw_search` | Search court opinions — hybrid/bm25/vector modes |
 | `caselaw_case` | Load full opinion text by ID |
-| `caselaw_shepardize` | Check if a case is still good law |
+| `caselaw_shepardize` | Inspect automated later-treatment signals |
 | `statute_search` | Search statutory codes (all 52 jurisdictions) |
 | `statute_section` | Load full statute section text + definitions + red flags |
+| `court_rule_search` | Search federal, state, and local court rules |
+| `court_rule_section` | Load a full court rule and its subsection tree |
+| `court_rule_browse` | Navigate a rule-set hierarchy |
 | `term_search` | Look up where a legal term is defined across states |
 | `jurisdiction_terms` | List all defined terms for a jurisdiction |
 | `law_library_help` | Built-in documentation and usage guide |
 | `law_library_stats` | Index statistics |
 
-### REST API
+### URL-only GET API
+
+Every research read is available as an ordinary GET URL for capable models that can browse the web but cannot install MCP or send POST bodies. See [For Chat-Window LLMs](for-llms.txt) for copyable URLs and complete research plans.
+
+### JSON POST API
 
 Base URL: `https://implausible.enterprises/api/caselaw/`
 
-| Endpoint | Method | Description |
+| Endpoint (relative to the base URL) | Method | Description |
 |----------|--------|-------------|
-| `/api/search` | POST | Caselaw search (mode: bm25/vector/hybrid) |
-| `/api/case` | POST | Full opinion text |
-| `/api/caselaw/verify` | POST | Verify a single citation |
-| `/api/caselaw/verify-brief` | POST | Extract and verify all citations in text |
-| `/api/statute/search` | POST | Statute search |
-| `/api/statute/section` | POST | Full statute section |
-| `/api/term/search` | POST | Term/definition lookup |
-| `/api/term/jurisdiction` | POST | Jurisdiction term list |
-| `/api/stats` | GET | Index statistics |
+| `search` | GET or POST | Caselaw search (mode: bm25/vector/hybrid) |
+| `case` | GET or POST | Full opinion text |
+| `caselaw/verify` | GET or POST | Resolve a single citation and return treatment signals |
+| `caselaw/verify-brief` | POST only | Extract and verify citations in long text |
+| `statute/search` | GET or POST | Statute search |
+| `statute/section` | GET or POST | Full statute section |
+| `term/search` | GET or POST | Term/definition lookup |
+| `term/jurisdiction` | GET or POST | Jurisdiction term list |
+| `court_rule/search` | GET or POST | Court-rule search |
+| `court_rule/section` | GET or POST | Full court rule |
+| `court_rule/browse` | GET or POST | Browse a rule-set hierarchy |
+| `stats`, `health`, `help` | GET | Service information |
 
 ### Web UI
 
-`https://implausible.enterprises/projects/caselaw/`
+`https://implausible.enterprises/projects/law-library/`
 
 ## Key Concepts
 
@@ -67,7 +79,7 @@ Named after Shepard's Citations (1873). Tracks how later courts treated earlier 
 
 **Severity hierarchy:** overruled > abrogated > reversed > vacated > superseded > questioned > distinguished > limited > criticized > modified
 
-If a case has been overruled or reversed, it may no longer be good law. The Shepardizer catches this automatically.
+Treatment fields are automated leads derived from citation-graph and opinion-text analysis. They can be noisy or misattributed and must not be reported as a good-law conclusion without inspecting the later opinions and checking an authoritative citator where the stakes require it.
 
 ### Red Flags (Used-But-Undefined)
 
@@ -101,7 +113,7 @@ We store *where* terms are defined, not the definitions themselves. "Person" mig
 | `bm25` | Exact citations, party names | Deterministic lexical search — same query always returns same results |
 | `vector` | Conceptual queries | Semantic similarity via 384-dim embeddings |
 
-**Determinism matters for law.** If a lawyer cites "I searched for X and got Y," BM25 mode guarantees reproducibility. This is a malpractice defense requirement.
+**Determinism matters for auditability.** BM25 makes the same lexical query reproducible; that is useful evidence of what was searched, not a guarantee that the search was complete or legally adequate.
 
 ## Jurisdiction Codes
 
@@ -125,16 +137,16 @@ Two-box architecture: fauna-box runs the API/proxy/MCP layer; Mac hosts the Post
 ## Database Tables
 
 ### Caselaw
-- `rag_passages` — 77M passages with 384-dim embeddings (117 GB index)
-- `opinion_search` — 10.7M opinions, denormalized BM25 index
-- `shepardizer_treatment_v2` — 3.7M citation treatments
+- `rag_passages` — 76.9M passages with 384-dim embeddings
+- `opinion_search` — 10.9M opinions, denormalized BM25 index
+- `shepardizer_treatment_v2` — 29.5M treatment rows
 
 ### Statutes
-- `statute_search` — 1.9M sections with BM25 index, all 52 jurisdictions
+- `statute_search` — 2.34M sections with BM25 index, all 52 jurisdictions
 
 ### Definitions
-- `definition_pointers` — 876K rows, where terms are defined
-- `term_registry` — 210K unique legal terms
+- `definition_pointers` — 882K rows, where terms are defined
+- `term_registry` — 215K unique legal terms
 - `extracted_definitions` — 715K extracted definition records
 - `definition_embeddings` — 135K definition embeddings for alias discovery
 - `statute_embeddings` — 1.79M statute section embeddings
